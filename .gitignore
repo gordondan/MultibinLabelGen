@@ -1,3 +1,6 @@
 # Generated output files
 generated/
 *.stl
+
+# Label data files
+label-data/
