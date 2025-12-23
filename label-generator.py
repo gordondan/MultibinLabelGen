@@ -159,23 +159,28 @@ class LabelGenerator:
         mesh = trimesh.Trimesh(vertices=vertices, faces=faces, process=True)
         return mesh
     
-    def generate(self, text: str, output_file: str = None) -> str:
+    def generate(self, text: str, output_file: str = None, output_dir: Path = None) -> str:
         """
         Generate complete label STL
-        
+
         Args:
             text: Text to render on label
             output_file: Output filename (default: <text>.stl)
-        
+            output_dir: Output directory (default: current directory)
+
         Returns:
             Path to generated file
         """
         if not text or not text.strip():
             raise ValueError("Text cannot be empty")
-        
+
         if output_file is None:
             safe_text = "".join(c for c in text if c.isalnum() or c in " -_")[:20]
-            output_file = f"{safe_text.strip().replace(' ', '_')}.stl"
+            filename = f"{safe_text.strip().replace(' ', '_')}.stl"
+            if output_dir:
+                output_file = str(output_dir / filename)
+            else:
+                output_file = filename
         
         print(f"\\n{'='*60}")
         print(f"Multiboard Label Generator")
@@ -238,9 +243,11 @@ Examples:
   %(prog)s "Part Name"
   %(prog)s "Electronics" -o my_label.stl
   %(prog)s "Storage" --width 35 --height 15
+  %(prog)s "Tools" -d ./output
   %(prog)s "Tools" --base-height 0.5 --text-height 0.5
 
 Notes:
+  - Output files are saved to generated/ by default
   - Text is automatically scaled to fit the label
   - Use larger labels for longer text
   - Adjust base/text heights for different layer heights
@@ -258,9 +265,21 @@ Notes:
                         help='Text extrusion height in mm (default: 0.4)')
     parser.add_argument('--output', '-o', dest='output_file',
                         help='Output STL filename (default: <text>.stl)')
-    
+    parser.add_argument('--output-dir', '-d', dest='output_dir', default='generated',
+                        help='Output directory (default: generated)')
+
     args = parser.parse_args()
-    
+
+    # Ensure output directory exists
+    output_dir = Path(args.output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    # Construct full output path
+    if args.output_file:
+        output_path = output_dir / args.output_file
+    else:
+        output_path = output_dir  # Let generate() create the filename
+
     generator = LabelGenerator(
         width=args.width,
         height=args.height,
@@ -268,7 +287,7 @@ Notes:
         text_height=args.text_height
     )
     
-    generator.generate(args.text, args.output_file)
+    generator.generate(args.text, str(output_path) if args.output_file else None, output_dir)
 
 
 if __name__ == '__main__':
