@@ -272,6 +272,7 @@ def main():
         epilog='''
 Jonathan's Label Specifications:
   Default size: 28mm × 12mm × 0.8mm (0.4mm base + 0.4mm text)
+  1 CU (cell unit) = 28mm width
   Text is extrusion-based for strong first layer adhesion
 
 Examples:
@@ -279,19 +280,25 @@ Examples:
   %(prog)s "Electronics" -o my_label.stl
   %(prog)s "Storage" --width 35 --height 15
   %(prog)s "Tools" -d ./output
-  %(prog)s "Tools" --base-height 0.5 --text-height 0.5
+  %(prog)s "Tools" -c 2                     # 2 CU = 56mm wide label
+  %(prog)s -f labels.txt                    # Batch from file
+  %(prog)s -f labels.txt -c 2               # Batch with 2 CU width
 
 Notes:
   - Output files are saved to generated/ by default
   - Text is automatically scaled to fit the label
-  - Use larger labels for longer text
-  - Adjust base/text heights for different layer heights
+  - Use -c for wider labels (CU units, each = 28mm)
+  - Use -f for batch generation from text file (one label per line)
         '''
     )
     
-    parser.add_argument('text', help='Text to display on label')
-    parser.add_argument('--width', type=float, default=28,
-                        help='Label width in mm (default: 28)')
+    parser.add_argument('text', nargs='?', help='Text to display on label')
+    parser.add_argument('--file', '-f', dest='input_file',
+                        help='Text file with labels (one per line)')
+    parser.add_argument('--cu', '-c', type=int, default=1,
+                        help='Cell units for width (1 CU = 28mm, default: 1)')
+    parser.add_argument('--width', type=float, default=None,
+                        help='Label width in mm (default: 28, overrides -c)')
     parser.add_argument('--height', type=float, default=12,
                         help='Label height in mm (default: 12)')
     parser.add_argument('--base-height', type=float, default=0.4,
@@ -305,24 +312,59 @@ Notes:
 
     args = parser.parse_args()
 
+    # Validate input: need either text or file
+    if not args.text and not args.input_file:
+        parser.error("Either provide text argument or use -f/--file")
+
+    # Calculate width: explicit --width overrides -c/--cu
+    if args.width is not None:
+        width = args.width
+    else:
+        width = args.cu * 28  # 1 CU = 28mm
+
     # Ensure output directory exists
     output_dir = Path(args.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    # Construct full output path
-    if args.output_file:
-        output_path = output_dir / args.output_file
+    # Collect labels to generate
+    labels = []
+    if args.input_file:
+        input_path = Path(args.input_file)
+        if not input_path.exists():
+            print(f"Error: File not found: {args.input_file}")
+            sys.exit(1)
+        with open(input_path, 'r', encoding='utf-8') as f:
+            for line in f:
+                line = line.strip()
+                if line:  # Skip empty lines
+                    labels.append(line)
+        if not labels:
+            print(f"Error: No labels found in {args.input_file}")
+            sys.exit(1)
+        print(f"Found {len(labels)} labels in {args.input_file}\n")
     else:
-        output_path = output_dir  # Let generate() create the filename
+        labels.append(args.text)
 
+    # Create generator with calculated dimensions
     generator = LabelGenerator(
-        width=args.width,
+        width=width,
         height=args.height,
         base_height=args.base_height,
         text_height=args.text_height
     )
-    
-    generator.generate(args.text, str(output_path) if args.output_file else None, output_dir)
+
+    # Generate all labels
+    for i, label_text in enumerate(labels):
+        if args.output_file and len(labels) == 1:
+            output_path = output_dir / args.output_file
+            generator.generate(label_text, str(output_path), output_dir)
+        else:
+            generator.generate(label_text, None, output_dir)
+
+    if len(labels) > 1:
+        print(f"\n{'='*60}")
+        print(f"✓ Generated {len(labels)} labels in {output_dir}/")
+        print(f"{'='*60}")
 
 
 if __name__ == '__main__':
