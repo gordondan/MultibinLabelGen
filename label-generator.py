@@ -142,6 +142,49 @@ class LabelGenerator:
         # Move box up so bottom is at Z=0
         box.apply_translation([0, 0, self.base_height / 2])
         return box
+
+    def create_border_mesh(self, border_width_ratio: float = 0.07) -> trimesh.Trimesh:
+        """
+        Create a border frame on the text layer.
+
+        Args:
+            border_width_ratio: Border width as ratio of label height (default 7%)
+
+        Returns:
+            Trimesh of the border frame
+        """
+        border_width = self.height * border_width_ratio
+
+        # Create 4 boxes for each side of the border
+        # All at text layer height (base_height to base_height + text_height)
+        z_center = self.base_height + self.text_height / 2
+
+        meshes = []
+
+        # Top border (full width)
+        top = trimesh.creation.box(extents=[self.width, border_width, self.text_height])
+        top.apply_translation([0, self.height / 2 - border_width / 2, z_center])
+        meshes.append(top)
+
+        # Bottom border (full width)
+        bottom = trimesh.creation.box(extents=[self.width, border_width, self.text_height])
+        bottom.apply_translation([0, -self.height / 2 + border_width / 2, z_center])
+        meshes.append(bottom)
+
+        # Left border (between top and bottom)
+        inner_height = self.height - 2 * border_width
+        left = trimesh.creation.box(extents=[border_width, inner_height, self.text_height])
+        left.apply_translation([-self.width / 2 + border_width / 2, 0, z_center])
+        meshes.append(left)
+
+        # Right border (between top and bottom)
+        right = trimesh.creation.box(extents=[border_width, inner_height, self.text_height])
+        right.apply_translation([self.width / 2 - border_width / 2, 0, z_center])
+        meshes.append(right)
+
+        # Combine all border pieces
+        border = trimesh.util.concatenate(meshes)
+        return border
     
     def text_to_binary_image(self, text: str, resolution: int = 80) -> np.ndarray:
         """
@@ -288,7 +331,8 @@ class LabelGenerator:
 
         return mesh
     
-    def generate(self, text: str, output_file: str = None, output_dir: Path = None) -> str:
+    def generate(self, text: str, output_file: str = None, output_dir: Path = None,
+                 border: bool = False) -> str:
         """
         Generate complete label STL
 
@@ -296,6 +340,7 @@ class LabelGenerator:
             text: Text to render on label
             output_file: Output filename (default: <text>.stl)
             output_dir: Output directory (default: current directory)
+            border: Add border frame around label (default: False)
 
         Returns:
             Path to generated file
@@ -332,10 +377,17 @@ class LabelGenerator:
 
             print("Creating text extrusion...")
             text_mesh = self.binary_image_to_mesh(binary_image)
-            
+
+            # Create border if requested
+            meshes_to_combine = [base_mesh, text_mesh]
+            if border:
+                print("Creating border...")
+                border_mesh = self.create_border_mesh()
+                meshes_to_combine.append(border_mesh)
+
             # Combine meshes
             print("Combining layers...")
-            combined = trimesh.util.concatenate([base_mesh, text_mesh])
+            combined = trimesh.util.concatenate(meshes_to_combine)
             
             # Clean up mesh
             combined.merge_vertices()
@@ -378,12 +430,14 @@ Examples:
   %(prog)s -f labels.txt                    # Batch from file (auto-sized)
   %(prog)s -f labels.txt -c 2               # Batch with fixed 2 CU width
   %(prog)s "Wide Text Here" --no-auto       # Disable auto-sizing
+  %(prog)s "Tools" -b                       # Add border around label
 
 Notes:
   - Output files are saved to generated/ by default
   - Auto-CU sizing ensures text is thick enough for filament changes
   - Use -c to set fixed CU (disables auto-sizing)
   - Use -f for batch generation from text file (one label per line)
+  - Use -b for a border frame (same layer as text)
         '''
     )
     
@@ -402,6 +456,8 @@ Notes:
                         help='Base layer thickness in mm (default: 0.4)')
     parser.add_argument('--text-height', type=float, default=0.4,
                         help='Text extrusion height in mm (default: 0.4)')
+    parser.add_argument('--border', '-b', action='store_true',
+                        help='Add border frame around label (7%% of height)')
     parser.add_argument('--output', '-o', dest='output_file',
                         help='Output STL filename (default: <text>.stl)')
     parser.add_argument('--output-dir', '-d', dest='output_dir', default='generated',
@@ -475,9 +531,9 @@ Notes:
         # Generate the label
         if args.output_file and len(labels) == 1:
             output_path = output_dir / args.output_file
-            generator.generate(label_text, str(output_path), output_dir)
+            generator.generate(label_text, str(output_path), output_dir, border=args.border)
         else:
-            generator.generate(label_text, None, output_dir)
+            generator.generate(label_text, None, output_dir, border=args.border)
 
     if len(labels) > 1:
         print(f"\n{'='*60}")
