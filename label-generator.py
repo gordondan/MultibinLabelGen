@@ -16,9 +16,10 @@ try:
     import numpy as np
     import trimesh
     from PIL import Image, ImageDraw, ImageFont
+    from scipy import ndimage
 except ImportError as e:
     print(f"Error: Missing required package. Install with:")
-    print("pip install trimesh numpy Pillow")
+    print("pip install trimesh numpy Pillow scipy")
     sys.exit(1)
 
 
@@ -48,61 +49,55 @@ class LabelGenerator:
         box.apply_translation([0, 0, self.base_height / 2])
         return box
     
-    def text_to_heightmap(self, text: str) -> tuple:
+    def text_to_binary_image(self, text: str, resolution: int = 80) -> np.ndarray:
         """
-        Convert text to heightmap image
-        Returns: (image_array, scale_x, scale_y)
+        Render text to a high-resolution binary image.
+        Returns: binary numpy array (1 = text, 0 = background)
         """
-        # Estimate font size based on label height
-        font_size = max(8, int(self.height * 1.2))
-        
-        # Try to find a good system font
+        # Calculate image size based on label aspect ratio
+        aspect = self.width / self.height
+        img_height = resolution
+        img_width = int(resolution * aspect)
+
+        # Start with a large font and scale down to fit
+        font_size = int(resolution * 0.8)
         font = self._load_font(font_size)
-        
-        # Create temporary image to measure text
-        temp_img = Image.new('L', (1000, 1000), color=0)
+
+        # Measure text and adjust font size to fit
+        temp_img = Image.new('L', (img_width * 2, img_height * 2), color=0)
         temp_draw = ImageDraw.Draw(temp_img)
         bbox = temp_draw.textbbox((0, 0), text, font=font)
-        
-        text_width_px = bbox[2] - bbox[0]
-        text_height_px = bbox[3] - bbox[1]
-        
-        if text_width_px == 0 or text_height_px == 0:
+
+        text_width = bbox[2] - bbox[0]
+        text_height = bbox[3] - bbox[1]
+
+        if text_width == 0 or text_height == 0:
             raise ValueError("Could not measure text - font may not be available")
-        
-        # Calculate scaling to fit label
-        scale_x = (self.width * 0.9) / text_width_px
-        scale_y = (self.height * 0.8) / text_height_px
+
+        # Scale font to fit within 85% of label
+        scale_x = (img_width * 0.85) / text_width
+        scale_y = (img_height * 0.7) / text_height
         scale = min(scale_x, scale_y)
-        
-        # Adjust font size if needed
-        adjusted_font_size = max(6, int(font_size * scale))
-        font = self._load_font(adjusted_font_size)
-        
-        # Create image sized to fit scaled text
-        final_width = int(text_width_px * scale * 1.1)
-        final_height = int(text_height_px * scale * 1.1)
-        
-        # Ensure minimum size
-        final_width = max(final_width, int(self.width * 0.8))
-        final_height = max(final_height, int(self.height * 0.6))
-        
-        img = Image.new('L', (final_width, final_height), color=0)
+
+        font_size = max(8, int(font_size * scale))
+        font = self._load_font(font_size)
+
+        # Create final image and draw centered text
+        img = Image.new('L', (img_width, img_height), color=0)
         draw = ImageDraw.Draw(img)
-        
-        # Draw text centered
         draw.text(
-            (img.width / 2, img.height / 2),
+            (img_width / 2, img_height / 2),
             text,
             fill=255,
             font=font,
             anchor="mm"
         )
-        
-        # Convert to numpy array (0-1 range)
+
+        # Convert to binary array
         img_array = np.array(img, dtype=np.float32) / 255.0
-        
-        return img_array, final_width, final_height
+        binary = (img_array > 0.5).astype(np.float32)
+
+        return binary
     
     def _load_font(self, size: int) -> ImageFont.FreeTypeFont:
         """Load system font, with fallbacks"""
@@ -124,39 +119,79 @@ class LabelGenerator:
         print("Warning: Could not find system fonts, using basic font")
         return ImageFont.load_default()
     
-    def heightmap_to_mesh(self, heightmap: np.ndarray) -> trimesh.Trimesh:
-        """Convert heightmap to 3D mesh for text extrusion"""
-        # Scale heightmap to label dimensions and extrusion height
-        h, w = heightmap.shape
-        x = np.linspace(0, self.width, w)
-        y = np.linspace(0, self.height, h)
-        X, Y = np.meshgrid(x, y)
-        
-        # Scale heightmap to text height and position above base
-        Z = heightmap * self.text_height + self.base_height
-        
-        # Flatten for vertex creation
-        vertices = np.column_stack([X.ravel(), Y.ravel(), Z.ravel()])
-        
-        # Create triangular faces
+    def binary_image_to_mesh(self, binary: np.ndarray) -> trimesh.Trimesh:
+        """
+        Convert binary image to solid extruded 3D mesh.
+        Creates proper flat-topped text with vertical walls.
+        """
+        h, w = binary.shape
+
+        # Scale factors to convert pixel coords to mm
+        scale_x = self.width / w
+        scale_y = self.height / h
+
+        # Lists to collect all vertices and faces
+        vertices = []
         faces = []
-        for i in range(h - 1):
-            for j in range(w - 1):
-                v0 = i * w + j
-                v1 = i * w + (j + 1)
-                v2 = (i + 1) * w + j
-                v3 = (i + 1) * w + (j + 1)
-                
-                faces.append([v0, v1, v2])
-                faces.append([v1, v3, v2])
-        
-        if not faces:
-            raise ValueError("Could not create mesh faces from heightmap")
-        
-        faces = np.array(faces, dtype=np.uint32)
-        
-        # Merge close vertices to reduce mesh complexity
+
+        # For each pixel that is "on", create a small extruded box
+        # This voxel approach ensures solid, watertight geometry
+        text_pixels = np.argwhere(binary > 0.5)
+
+        if len(text_pixels) == 0:
+            raise ValueError("No text pixels found in image")
+
+        for py, px in text_pixels:
+            # Calculate position in mm, centered on base
+            x0 = px * scale_x - self.width / 2
+            x1 = (px + 1) * scale_x - self.width / 2
+            # Flip Y axis (image Y is top-down, mesh Y is bottom-up)
+            y0 = (h - py - 1) * scale_y - self.height / 2
+            y1 = (h - py) * scale_y - self.height / 2
+            z0 = self.base_height
+            z1 = self.base_height + self.text_height
+
+            # Create 8 vertices for this voxel
+            v_offset = len(vertices)
+            vertices.extend([
+                [x0, y0, z0],  # 0: bottom-front-left
+                [x1, y0, z0],  # 1: bottom-front-right
+                [x1, y1, z0],  # 2: bottom-back-right
+                [x0, y1, z0],  # 3: bottom-back-left
+                [x0, y0, z1],  # 4: top-front-left
+                [x1, y0, z1],  # 5: top-front-right
+                [x1, y1, z1],  # 6: top-back-right
+                [x0, y1, z1],  # 7: top-back-left
+            ])
+
+            # Create 12 triangular faces (2 per side, 6 sides)
+            # Top face
+            faces.append([v_offset + 4, v_offset + 5, v_offset + 6])
+            faces.append([v_offset + 4, v_offset + 6, v_offset + 7])
+            # Bottom face
+            faces.append([v_offset + 0, v_offset + 2, v_offset + 1])
+            faces.append([v_offset + 0, v_offset + 3, v_offset + 2])
+            # Front face
+            faces.append([v_offset + 0, v_offset + 1, v_offset + 5])
+            faces.append([v_offset + 0, v_offset + 5, v_offset + 4])
+            # Back face
+            faces.append([v_offset + 2, v_offset + 3, v_offset + 7])
+            faces.append([v_offset + 2, v_offset + 7, v_offset + 6])
+            # Left face
+            faces.append([v_offset + 0, v_offset + 4, v_offset + 7])
+            faces.append([v_offset + 0, v_offset + 7, v_offset + 3])
+            # Right face
+            faces.append([v_offset + 1, v_offset + 2, v_offset + 6])
+            faces.append([v_offset + 1, v_offset + 6, v_offset + 5])
+
+        vertices = np.array(vertices, dtype=np.float64)
+        faces = np.array(faces, dtype=np.int64)
+
         mesh = trimesh.Trimesh(vertices=vertices, faces=faces, process=True)
+
+        # Merge duplicate vertices at voxel boundaries for cleaner mesh
+        mesh.merge_vertices()
+
         return mesh
     
     def generate(self, text: str, output_file: str = None, output_dir: Path = None) -> str:
@@ -198,11 +233,11 @@ class LabelGenerator:
             base_mesh = self.create_base_mesh()
             
             # Generate text
-            print("Converting text to heightmap...")
-            heightmap, img_w, img_h = self.text_to_heightmap(text)
-            
+            print("Rendering text...")
+            binary_image = self.text_to_binary_image(text)
+
             print("Creating text extrusion...")
-            text_mesh = self.heightmap_to_mesh(heightmap)
+            text_mesh = self.binary_image_to_mesh(binary_image)
             
             # Combine meshes
             print("Combining layers...")
