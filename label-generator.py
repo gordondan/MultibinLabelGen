@@ -25,13 +25,15 @@ except ImportError as e:
 
 class LabelGenerator:
     """Generate Multiboard-compatible labels"""
-    
+
     # Jonathan's label dimensions (in mm)
     DEFAULT_WIDTH = 28
     DEFAULT_HEIGHT = 12
     DEFAULT_BASE_HEIGHT = 0.4
     DEFAULT_TEXT_HEIGHT = 0.4
-    
+    CU_WIDTH = 28  # 1 cell unit = 28mm
+    MIN_STROKE_WIDTH = 0.45  # Minimum stroke width in mm for reliable printing
+
     def __init__(self, width=DEFAULT_WIDTH, height=DEFAULT_HEIGHT,
                  base_height=DEFAULT_BASE_HEIGHT, text_height=DEFAULT_TEXT_HEIGHT):
         self.width = width
@@ -39,6 +41,98 @@ class LabelGenerator:
         self.base_height = base_height
         self.text_height = text_height
         self.total_height = base_height + text_height
+
+    @classmethod
+    def calculate_required_cu(cls, text: str, height: float = DEFAULT_HEIGHT,
+                               min_stroke: float = MIN_STROKE_WIDTH) -> tuple:
+        """
+        Calculate required CU for text to have printable stroke width.
+
+        Returns: (required_cu, estimated_stroke_mm, text_width_mm)
+        """
+        # Load font at reference size to measure text proportions
+        font_size = 100  # Reference size for measurement
+        font = cls._load_font_static(font_size)
+
+        # Measure text
+        temp_img = Image.new('L', (2000, 500), color=0)
+        temp_draw = ImageDraw.Draw(temp_img)
+        bbox = temp_draw.textbbox((0, 0), text, font=font)
+
+        text_width_px = bbox[2] - bbox[0]
+        text_height_px = bbox[3] - bbox[1]
+
+        if text_width_px == 0 or text_height_px == 0:
+            return (1, 0, 0)
+
+        # Calculate text aspect ratio
+        text_aspect = text_width_px / text_height_px
+
+        # Text will be scaled to fit 70% of label height
+        rendered_height_mm = height * 0.7
+
+        # Estimate stroke width as ~1/7 of cap height for Arial Bold
+        stroke_ratio = 1 / 7
+        stroke_at_full_height = rendered_height_mm * stroke_ratio
+
+        # Calculate required width for text at this height
+        required_text_width_mm = rendered_height_mm * text_aspect
+
+        # Text uses 85% of label width, so label width needed
+        required_label_width_mm = required_text_width_mm / 0.85
+
+        # Calculate CU needed
+        required_cu = max(1, int(np.ceil(required_label_width_mm / cls.CU_WIDTH)))
+
+        # Now calculate actual stroke at this CU
+        actual_label_width = required_cu * cls.CU_WIDTH
+        actual_text_width = actual_label_width * 0.85
+
+        # Check if width or height constrained
+        scale_by_width = actual_text_width / (text_width_px / font_size * rendered_height_mm / (text_height_px / font_size))
+        scale_by_height = 1.0  # Height is our reference
+
+        if scale_by_width < scale_by_height:
+            # Width constrained - text shorter than 70% height
+            actual_rendered_height = rendered_height_mm * scale_by_width
+        else:
+            actual_rendered_height = rendered_height_mm
+
+        actual_stroke = actual_rendered_height * stroke_ratio
+
+        # If stroke too thin, increase CU
+        while actual_stroke < min_stroke and required_cu < 10:
+            required_cu += 1
+            actual_label_width = required_cu * cls.CU_WIDTH
+            actual_text_width = actual_label_width * 0.85
+
+            # Recalculate with new width
+            width_scale = actual_text_width / required_text_width_mm
+            if width_scale >= 1.0:
+                actual_rendered_height = rendered_height_mm
+            else:
+                actual_rendered_height = rendered_height_mm * width_scale
+
+            actual_stroke = actual_rendered_height * stroke_ratio
+
+        return (required_cu, actual_stroke, required_text_width_mm)
+
+    @staticmethod
+    def _load_font_static(size: int):
+        """Static version of font loading for class methods"""
+        font_paths = [
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+            "C:\\Windows\\Fonts\\arial.ttf",
+            "C:\\Windows\\Fonts\\ARIAL.TTF",
+            "/System/Library/Fonts/Helvetica.ttc",
+        ]
+        for font_path in font_paths:
+            try:
+                return ImageFont.truetype(font_path, size)
+            except (OSError, IOError):
+                continue
+        return ImageFont.load_default()
     
     def create_base_mesh(self) -> trimesh.Trimesh:
         """Create the base layer of the label"""
@@ -281,13 +375,14 @@ Examples:
   %(prog)s "Storage" --width 35 --height 15
   %(prog)s "Tools" -d ./output
   %(prog)s "Tools" -c 2                     # 2 CU = 56mm wide label
-  %(prog)s -f labels.txt                    # Batch from file
-  %(prog)s -f labels.txt -c 2               # Batch with 2 CU width
+  %(prog)s -f labels.txt                    # Batch from file (auto-sized)
+  %(prog)s -f labels.txt -c 2               # Batch with fixed 2 CU width
+  %(prog)s "Wide Text Here" --no-auto       # Disable auto-sizing
 
 Notes:
   - Output files are saved to generated/ by default
-  - Text is automatically scaled to fit the label
-  - Use -c for wider labels (CU units, each = 28mm)
+  - Auto-CU sizing ensures text is thick enough for filament changes
+  - Use -c to set fixed CU (disables auto-sizing)
   - Use -f for batch generation from text file (one label per line)
         '''
     )
@@ -295,10 +390,12 @@ Notes:
     parser.add_argument('text', nargs='?', help='Text to display on label')
     parser.add_argument('--file', '-f', dest='input_file',
                         help='Text file with labels (one per line)')
-    parser.add_argument('--cu', '-c', type=int, default=1,
-                        help='Cell units for width (1 CU = 28mm, default: 1)')
+    parser.add_argument('--cu', '-c', type=int, default=None,
+                        help='Cell units for width (1 CU = 28mm, disables auto-sizing)')
+    parser.add_argument('--no-auto', dest='no_auto', action='store_true',
+                        help='Disable auto-CU sizing (use 1 CU)')
     parser.add_argument('--width', type=float, default=None,
-                        help='Label width in mm (default: 28, overrides -c)')
+                        help='Label width in mm (overrides -c and auto-sizing)')
     parser.add_argument('--height', type=float, default=12,
                         help='Label height in mm (default: 12)')
     parser.add_argument('--base-height', type=float, default=0.4,
@@ -316,11 +413,10 @@ Notes:
     if not args.text and not args.input_file:
         parser.error("Either provide text argument or use -f/--file")
 
-    # Calculate width: explicit --width overrides -c/--cu
-    if args.width is not None:
-        width = args.width
-    else:
-        width = args.cu * 28  # 1 CU = 28mm
+    # Determine sizing mode
+    use_auto_cu = args.width is None and args.cu is None and not args.no_auto
+    fixed_cu = args.cu if args.cu is not None else 1
+    fixed_width = args.width
 
     # Ensure output directory exists
     output_dir = Path(args.output_dir)
@@ -341,20 +437,42 @@ Notes:
         if not labels:
             print(f"Error: No labels found in {args.input_file}")
             sys.exit(1)
-        print(f"Found {len(labels)} labels in {args.input_file}\n")
+        print(f"Found {len(labels)} labels in {args.input_file}")
+        if use_auto_cu:
+            print("Using auto-CU sizing for optimal stroke width\n")
+        else:
+            print()
     else:
         labels.append(args.text)
 
-    # Create generator with calculated dimensions
-    generator = LabelGenerator(
-        width=width,
-        height=args.height,
-        base_height=args.base_height,
-        text_height=args.text_height
-    )
-
     # Generate all labels
-    for i, label_text in enumerate(labels):
+    for label_text in labels:
+        # Calculate width for this label
+        if fixed_width is not None:
+            width = fixed_width
+            cu_used = width / 28
+        elif use_auto_cu:
+            required_cu, stroke_mm, _ = LabelGenerator.calculate_required_cu(
+                label_text, args.height
+            )
+            width = required_cu * 28
+            cu_used = required_cu
+            if required_cu > 1:
+                print(f"Auto-sized '{label_text}' to {required_cu} CU "
+                      f"(stroke: {stroke_mm:.2f}mm)")
+        else:
+            width = fixed_cu * 28
+            cu_used = fixed_cu
+
+        # Create generator with calculated dimensions
+        generator = LabelGenerator(
+            width=width,
+            height=args.height,
+            base_height=args.base_height,
+            text_height=args.text_height
+        )
+
+        # Generate the label
         if args.output_file and len(labels) == 1:
             output_path = output_dir / args.output_file
             generator.generate(label_text, str(output_path), output_dir)
