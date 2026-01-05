@@ -1,0 +1,434 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Multiboard Label Generator</title>
+    <style>
+        * {
+            box-sizing: border-box;
+        }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, sans-serif;
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 20px;
+            background: #f5f5f5;
+            color: #333;
+        }
+        h1 {
+            color: #2c3e50;
+            margin-bottom: 5px;
+        }
+        .subtitle {
+            color: #7f8c8d;
+            margin-bottom: 30px;
+        }
+        .card {
+            background: white;
+            border-radius: 8px;
+            padding: 25px;
+            margin-bottom: 20px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        }
+        .form-group {
+            margin-bottom: 20px;
+        }
+        label {
+            display: block;
+            margin-bottom: 5px;
+            font-weight: 600;
+            color: #34495e;
+        }
+        .label-hint {
+            font-weight: normal;
+            color: #95a5a6;
+            font-size: 0.9em;
+        }
+        input[type="text"],
+        input[type="number"],
+        textarea {
+            width: 100%;
+            padding: 12px;
+            border: 2px solid #e0e0e0;
+            border-radius: 6px;
+            font-size: 16px;
+            transition: border-color 0.2s;
+        }
+        input:focus, textarea:focus {
+            outline: none;
+            border-color: #3498db;
+        }
+        textarea {
+            min-height: 100px;
+            resize: vertical;
+        }
+        .checkbox-group {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+        .checkbox-group input {
+            width: 20px;
+            height: 20px;
+        }
+        .row {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+            gap: 15px;
+        }
+        button {
+            background: #3498db;
+            color: white;
+            border: none;
+            padding: 14px 28px;
+            font-size: 16px;
+            border-radius: 6px;
+            cursor: pointer;
+            transition: background 0.2s;
+        }
+        button:hover {
+            background: #2980b9;
+        }
+        button:disabled {
+            background: #bdc3c7;
+            cursor: not-allowed;
+        }
+        button.secondary {
+            background: #95a5a6;
+        }
+        button.secondary:hover {
+            background: #7f8c8d;
+        }
+        .button-group {
+            display: flex;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
+        .preview-box {
+            background: #ecf0f1;
+            border-radius: 6px;
+            padding: 15px;
+            margin-top: 15px;
+        }
+        .preview-box h3 {
+            margin-top: 0;
+            color: #2c3e50;
+        }
+        .preview-stats {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+            gap: 10px;
+        }
+        .stat {
+            background: white;
+            padding: 10px;
+            border-radius: 4px;
+            text-align: center;
+        }
+        .stat-value {
+            font-size: 24px;
+            font-weight: bold;
+            color: #3498db;
+        }
+        .stat-label {
+            font-size: 12px;
+            color: #7f8c8d;
+            text-transform: uppercase;
+        }
+        .alert {
+            padding: 15px;
+            border-radius: 6px;
+            margin-bottom: 15px;
+        }
+        .alert-success {
+            background: #d4edda;
+            color: #155724;
+            border: 1px solid #c3e6cb;
+        }
+        .alert-error {
+            background: #f8d7da;
+            color: #721c24;
+            border: 1px solid #f5c6cb;
+        }
+        .hidden {
+            display: none;
+        }
+
+        .batch-results {
+            margin-top: 15px;
+        }
+        .batch-item {
+            display: flex;
+            justify-content: space-between;
+            padding: 8px 12px;
+            background: #f8f9fa;
+            margin-bottom: 5px;
+            border-radius: 4px;
+        }
+        .batch-item.success {
+            border-left: 3px solid #28a745;
+        }
+        .batch-item.error {
+            border-left: 3px solid #dc3545;
+        }
+        footer {
+            text-align: center;
+            padding: 20px;
+            color: #95a5a6;
+            font-size: 14px;
+        }
+        .radio-group {
+            display: flex;
+            gap: 20px;
+            margin-bottom: 15px;
+        }
+        .radio-option {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            cursor: pointer;
+        }
+        .radio-option input[type="radio"] {
+            width: 18px;
+            height: 18px;
+            cursor: pointer;
+        }
+        .width-input-group {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+        .width-input-group input {
+            flex: 1;
+        }
+        .width-input-group .unit {
+            color: #7f8c8d;
+            font-size: 14px;
+            min-width: 40px;
+        }
+        .info-note {
+            background: #e8f4f8;
+            border-left: 3px solid #3498db;
+            padding: 10px 15px;
+            margin-bottom: 15px;
+            font-size: 14px;
+            color: #2c3e50;
+        }
+        .conditional-field {
+            display: none;
+        }
+        .conditional-field.active {
+            display: block;
+        }
+    </style>
+</head>
+<body>
+    <h1>Multiboard Label Generator</h1>
+    <p class="subtitle">Generate 3D-printable labels for Multiboard storage systems (3MF for multi-color printing)</p>
+
+    <!-- Label Generator -->
+        <div class="card">
+            <div class="form-group">
+                <label for="batch-texts">Labels <span class="label-hint">(one per line)</span></label>
+                <textarea id="batch-texts" placeholder="Screws&#10;Bolts&#10;Washers&#10;Nuts"></textarea>
+            </div>
+
+            <h3>Width</h3>
+            <div class="info-note">
+                <strong>Units:</strong> 1 LU (Label Unit) = 28mm | 1 CU (Cell Unit) = 50mm | 1 MU (Multiboard Unit) = 25mm
+            </div>
+
+            <div class="form-group checkbox-group">
+                <input type="checkbox" id="batch-auto-size" checked onchange="toggleBatchAutoSize()">
+                <label for="batch-auto-size">Auto-size each label for optimal stroke width</label>
+            </div>
+
+            <div id="batch-manual-width-options" class="conditional-field">
+                <div class="radio-group">
+                    <label class="radio-option">
+                        <input type="radio" name="batch-width-mode" value="lu" checked onchange="toggleBatchWidthMode()">
+                        <span>LU (28mm)</span>
+                    </label>
+                    <label class="radio-option">
+                        <input type="radio" name="batch-width-mode" value="cu" onchange="toggleBatchWidthMode()">
+                        <span>CU (50mm)</span>
+                    </label>
+                    <label class="radio-option">
+                        <input type="radio" name="batch-width-mode" value="mu" onchange="toggleBatchWidthMode()">
+                        <span>MU (25mm)</span>
+                    </label>
+                    <label class="radio-option">
+                        <input type="radio" name="batch-width-mode" value="mm" onchange="toggleBatchWidthMode()">
+                        <span>mm</span>
+                    </label>
+                </div>
+
+                <div id="batch-lu-input" class="form-group conditional-field active">
+                    <label for="batch-lu">Width in Label Units</label>
+                    <div class="width-input-group">
+                        <input type="number" id="batch-lu" min="1" max="10" value="1" placeholder="1">
+                        <span class="unit">LU (28mm ea)</span>
+                    </div>
+                </div>
+
+                <div id="batch-cu-input" class="form-group conditional-field">
+                    <label for="batch-cu">Width in Cell Units</label>
+                    <div class="width-input-group">
+                        <input type="number" id="batch-cu" min="1" max="6" value="1" placeholder="1">
+                        <span class="unit">CU (50mm ea)</span>
+                    </div>
+                </div>
+
+                <div id="batch-mu-input" class="form-group conditional-field">
+                    <label for="batch-mu">Width in Multiboard Units</label>
+                    <div class="width-input-group">
+                        <input type="number" id="batch-mu" min="1" max="12" value="1" placeholder="1">
+                        <span class="unit">MU (25mm ea)</span>
+                    </div>
+                </div>
+
+                <div id="batch-mm-input" class="form-group conditional-field">
+                    <label for="batch-width">Width in Millimeters</label>
+                    <div class="width-input-group">
+                        <input type="number" id="batch-width" min="10" max="280" value="28" step="1" placeholder="28">
+                        <span class="unit">mm</span>
+                    </div>
+                </div>
+            </div>
+
+            <h3>Dimensions</h3>
+            <div class="row">
+                <div class="form-group">
+                    <label for="batch-height">Height (mm)</label>
+                    <input type="number" id="batch-height" value="12" step="0.5" min="5" max="50">
+                </div>
+            </div>
+
+            <div class="row">
+                <div class="form-group">
+                    <label for="batch-base-depth">Base Depth (mm)</label>
+                    <input type="number" id="batch-base-depth" value="0.4" step="0.1" min="0.2" max="2">
+                </div>
+                <div class="form-group">
+                    <label for="batch-text-depth">Text Depth (mm)</label>
+                    <input type="number" id="batch-text-depth" value="0.4" step="0.1" min="0.2" max="2">
+                </div>
+            </div>
+
+            <div class="form-group checkbox-group">
+                <input type="checkbox" id="batch-border" checked>
+                <label for="batch-border">Add border frame</label>
+            </div>
+
+            <div id="batch-alert" class="alert hidden"></div>
+
+            <button onclick="generateBatch()">Generate & Download 3MF</button>
+
+            <div id="batch-results" class="batch-results hidden"></div>
+        </div>
+
+    <footer>
+        Label specs: 28mm x 12mm x 0.8mm (0.4mm base + 0.4mm text) | 1 LU = 28mm | 1 CU = 50mm | 1 MU = 25mm
+    </footer>
+
+    <script>
+        function showAlert(elementId, message, type) {
+            const alert = document.getElementById(elementId);
+            alert.textContent = message;
+            alert.className = `alert alert-${type}`;
+            alert.classList.remove('hidden');
+            setTimeout(() => alert.classList.add('hidden'), 5000);
+        }
+
+        function toggleBatchAutoSize() {
+            const autoSize = document.getElementById('batch-auto-size').checked;
+            const manualOptions = document.getElementById('batch-manual-width-options');
+            if (autoSize) {
+                manualOptions.classList.remove('active');
+            } else {
+                manualOptions.classList.add('active');
+            }
+        }
+
+        function toggleBatchWidthMode() {
+            const mode = document.querySelector('input[name="batch-width-mode"]:checked').value;
+            document.getElementById('batch-lu-input').classList.toggle('active', mode === 'lu');
+            document.getElementById('batch-cu-input').classList.toggle('active', mode === 'cu');
+            document.getElementById('batch-mu-input').classList.toggle('active', mode === 'mu');
+            document.getElementById('batch-mm-input').classList.toggle('active', mode === 'mm');
+        }
+
+        async function generateBatch() {
+            const textsRaw = document.getElementById('batch-texts').value;
+            const texts = textsRaw.split('\n').map(t => t.trim()).filter(t => t);
+
+            if (texts.length === 0) {
+                showAlert('batch-alert', 'Please enter at least one label', 'error');
+                return;
+            }
+
+            const autoSize = document.getElementById('batch-auto-size').checked;
+            const widthMode = document.querySelector('input[name="batch-width-mode"]:checked').value;
+
+            const params = {
+                texts,
+                auto_size: autoSize,
+                width_mode: widthMode,
+                lu: widthMode === 'lu' ? (parseInt(document.getElementById('batch-lu').value) || 1) : null,
+                cu: widthMode === 'cu' ? (parseInt(document.getElementById('batch-cu').value) || 1) : null,
+                mu: widthMode === 'mu' ? (parseInt(document.getElementById('batch-mu').value) || 1) : null,
+                width: widthMode === 'mm' ? (parseFloat(document.getElementById('batch-width').value) || 28) : null,
+                height: parseFloat(document.getElementById('batch-height').value) || 12,
+                base_depth: parseFloat(document.getElementById('batch-base-depth').value) || 0.4,
+                text_depth: parseFloat(document.getElementById('batch-text-depth').value) || 0.4,
+                border: document.getElementById('batch-border').checked,
+                format: '3mf'
+            };
+
+            try {
+                const response = await fetch('/api/generate-combined', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(params)
+                });
+
+                if (!response.ok) {
+                    const error = await response.json();
+                    showAlert('batch-alert', error.error || 'Generation failed', 'error');
+                    return;
+                }
+
+                // Download the combined file
+                const blob = await response.blob();
+                const filename = response.headers.get('Content-Disposition')
+                    ?.match(/filename=(.+)/)?.[1] || 'labels.3mf';
+
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = filename;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                URL.revokeObjectURL(url);
+
+                // Show results
+                const resultsDiv = document.getElementById('batch-results');
+                resultsDiv.innerHTML = `<h3>Generated ${texts.length} labels in single 3MF file</h3>`;
+                texts.forEach(text => {
+                    const itemDiv = document.createElement('div');
+                    itemDiv.className = 'batch-item success';
+                    itemDiv.innerHTML = `<span>${text}</span>`;
+                    resultsDiv.appendChild(itemDiv);
+                });
+                resultsDiv.classList.remove('hidden');
+
+                showAlert('batch-alert', `Downloaded ${filename}`, 'success');
+            } catch (e) {
+                showAlert('batch-alert', 'Network error: ' + e.message, 'error');
+            }
+        }
+    </script>
+</body>
+</html>
